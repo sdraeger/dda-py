@@ -103,6 +103,11 @@ class TestPermutationTest:
         with pytest.raises(ValueError, match="tail"):
             permutation_test(group, group, n_permutations=10, tail=2)
 
+    def test_nonpositive_permutations_raise(self, mock_st_result):
+        group = [mock_st_result()]
+        with pytest.raises(ValueError, match="positive"):
+            permutation_test(group, group, n_permutations=0)
+
     def test_custom_stat_fun(self, mock_st_result):
         group_a = [mock_st_result(seed=i) for i in range(5)]
         group_b = [mock_st_result(seed=i + 50) for i in range(5)]
@@ -187,3 +192,12 @@ class TestCompareWindows:
             method="ranksum",
         )
         assert comp.stat.shape == (3, 3)
+
+    def test_invalid_method_raises(self, mock_st_result):
+        with pytest.raises(ValueError, match="method"):
+            compare_windows(
+                mock_st_result(),
+                baseline_windows=slice(0, 2),
+                test_windows=slice(2, 4),
+                method="unknown",
+            )

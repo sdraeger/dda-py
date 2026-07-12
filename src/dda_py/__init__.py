@@ -1,21 +1,47 @@
 """Python interface for Delay Differential Analysis."""
 
-from .api import (
+from .workflows.api import (
+    run_cd,
     run_ct,
     run_de,
     run_st,
+    run_sy,
 )
-from .batch import (
+from .workflows.batch import (
     GroupResult,
     collect_results,
     run_batch,
 )
-from .bids import (
+from .workflows.bids import (
     BIDSRecording,
     find_recordings,
     run_bids,
 )
-from .model_encoding import (
+from .analysis.ccd import (
+    CcdRegressionDiagnostics,
+    CcdStatConfig,
+    CcdStatistic,
+    CcdStatResult,
+    EndpointConfig,
+    EndpointSummary,
+    NullCalibration,
+    NullConfig,
+    NullMode,
+    block_permute_series,
+    calibrate_against_null,
+    circular_shift_offsets,
+    circular_shift_series,
+    compute_ccd_statistic,
+    compute_ccd_statistic_from_matrices,
+    empirical_p_value,
+    endpoint_summary,
+    legacy_rmse_gain_from_rmse,
+    log_mse_ratio_from_rmse,
+    partial_r2_from_rmse,
+    search_aware_empirical_p_value,
+    search_aware_null_maxima,
+)
+from .core.model_encoding import (
     decode_model_encoding,
     generate_monomials,
     model_encoding_to_dict,
@@ -24,23 +50,43 @@ from .model_encoding import (
     monomial_to_text,
     visualize_model_space,
 )
-from .plotting import (
+from .visualization.plotting import (
     plot_coefficients,
     plot_ergodicity,
     plot_errors,
     plot_heatmap,
     plot_model,
 )
-from .results import (
+from .analysis.network_motifs import (
+    AdjacencyMatrix,
+    NetworkEdge,
+    NetworkMotifData,
+    transform_cd_to_network_motifs,
+)
+from .core.results import (
+    CDResult,
     CTResult,
     DDAResult,
     DelayParameters,
     DEResult,
     STResult,
+    SYResult,
+    RustDDAResult,
+    RustVariantResult,
     VariantResultData,
     WindowParameters,
 )
-from .runner import (
+from .backends.rust import (
+    DDALAB_BINARY_ENV_VAR,
+    RUST_VARIANT_IDS,
+    RustBackendError,
+    find_rust_binary,
+    normalize_rust_variant,
+    require_rust_binary,
+    run_rust,
+    run_rust_file,
+)
+from .backends.native import (
     DDARequest,
     DDARunner,
     Defaults,
@@ -48,7 +94,7 @@ from .runner import (
     build_command_string,
     run_DDA,
 )
-from .stats import (
+from .analysis.statistics import (
     EffectSizeResult,
     PermutationResult,
     WindowComparisonResult,
@@ -56,12 +102,12 @@ from .stats import (
     compute_effect_size,
     permutation_test,
 )
-from .structure_selection import (
+from .analysis.structure_selection import (
     StructureSelectionResult,
     StructureSelectionTrial,
     structure_selection,
 )
-from .variants import (
+from .core.variants import (
     BINARY_NAME,
     CD,
     CT,
@@ -137,13 +183,56 @@ __all__ = [
     "DelayParameters",
     "STResult",
     "CTResult",
+    "CDResult",
     "DEResult",
+    "SYResult",
+    "RustDDAResult",
+    "RustVariantResult",
     "VariantResultData",
     "WindowParameters",
     # High-level API
     "run_st",
     "run_ct",
+    "run_cd",
     "run_de",
+    "run_sy",
+    # Pure-Rust backend
+    "DDALAB_BINARY_ENV_VAR",
+    "RUST_VARIANT_IDS",
+    "RustBackendError",
+    "find_rust_binary",
+    "require_rust_binary",
+    "normalize_rust_variant",
+    "run_rust",
+    "run_rust_file",
+    # CCD statistics
+    "CcdStatistic",
+    "NullMode",
+    "CcdStatConfig",
+    "CcdRegressionDiagnostics",
+    "CcdStatResult",
+    "NullConfig",
+    "NullCalibration",
+    "EndpointConfig",
+    "EndpointSummary",
+    "compute_ccd_statistic",
+    "compute_ccd_statistic_from_matrices",
+    "legacy_rmse_gain_from_rmse",
+    "partial_r2_from_rmse",
+    "log_mse_ratio_from_rmse",
+    "empirical_p_value",
+    "search_aware_null_maxima",
+    "search_aware_empirical_p_value",
+    "calibrate_against_null",
+    "circular_shift_offsets",
+    "circular_shift_series",
+    "block_permute_series",
+    "endpoint_summary",
+    # Network motifs
+    "NetworkEdge",
+    "AdjacencyMatrix",
+    "NetworkMotifData",
+    "transform_cd_to_network_motifs",
     # Model encoding
     "generate_monomials",
     "model_matrix_to_encoding",
@@ -179,4 +268,4 @@ __all__ = [
     "run_bids",
 ]
 
-__version__ = "0.4.4"
+__version__ = "0.5.0"

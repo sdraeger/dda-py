@@ -5,6 +5,7 @@ import pytest
 
 import dda_py.batch as batch_mod
 from dda_py.batch import GroupResult, collect_results, run_batch
+from dda_py.results import CDResult, SYResult
 
 
 class TestCollectResults:
@@ -38,6 +39,38 @@ class TestCollectResults:
         assert group.n_coeffs == 1
         assert group.channel_labels == ["ergodicity"]
 
+    def test_cd_results(self, mock_ct_result):
+        ct = mock_ct_result()
+        results = [
+            CDResult(
+                coefficients=ct.coefficients,
+                errors=ct.errors,
+                window_starts=ct.window_starts,
+                window_ends=ct.window_ends,
+                pair_labels=ct.pair_labels,
+                params=ct.params,
+            )
+            for _ in range(2)
+        ]
+        group = collect_results(results)
+        assert group.variant == "CD"
+        assert group.n_channels == ct.n_pairs
+
+    def test_sy_results(self):
+        results = [
+            SYResult(
+                synchronization=np.ones((2, 4)) * subject,
+                window_starts=np.arange(4),
+                window_ends=np.arange(1, 5),
+                channel_labels=["left", "right"],
+                params={"wl": 1, "ws": 1},
+            )
+            for subject in range(3)
+        ]
+        group = collect_results(results)
+        assert group.variant == "SY"
+        assert group.coefficients.shape == (3, 2, 4, 1)
+
     def test_mismatched_types_raises(self, mock_st_result, mock_ct_result):
         with pytest.raises(ValueError, match="same type"):
             collect_results([mock_st_result(), mock_ct_result()])
@@ -60,6 +93,10 @@ class TestCollectResults:
         results = [mock_st_result(seed=i) for i in range(3)]
         group = collect_results(results, labels=["patient1", "patient2", "patient3"])
         assert group.subject_labels == ["patient1", "patient2", "patient3"]
+
+    def test_label_count_must_match_results(self, mock_st_result):
+        with pytest.raises(ValueError, match="labels has"):
+            collect_results([mock_st_result(), mock_st_result(seed=2)], labels=["one"])
 
     def test_mean_over_windows(self, mock_st_result):
         results = [mock_st_result(seed=i) for i in range(3)]
@@ -106,9 +143,17 @@ class TestRunBatch:
         with pytest.raises(ValueError, match="Unknown variant"):
             run_batch([], variant="invalid")
 
+    def test_unused_labels_are_explicitly_deprecated(self):
+        with pytest.warns(DeprecationWarning, match="collect_results"):
+            assert run_batch([], labels=["subject"], progress=False) == []
+
     def test_missing_file_raises(self):
         with pytest.raises(FileNotFoundError):
             run_batch(["/nonexistent/file.txt"], variant="st")
+
+    def test_nonpositive_worker_count_raises(self):
+        with pytest.raises(ValueError, match="n_jobs"):
+            run_batch([], n_jobs=0)
 
     def test_progress_fallback(self, monkeypatch, tmp_path, mock_st_result, capsys):
         data = np.random.randn(100, 2)

@@ -2,9 +2,30 @@
 
 [![PyPI](https://img.shields.io/pypi/v/dda-py.svg)](https://pypi.org/project/dda-py/)
 
-Python bindings for DDA (Delay Differential Analysis).
+Python bindings for DDA (Delay Differential Analysis). The package supports
+the historical `run_DDA_AsciiEdf` binary and the pure-Rust `ddalab` engine.
+Provide the executable used by the API you call; neither backend is bundled in
+the Python wheel.
 
-The [DDA binary](https://snl.salk.edu/~sfdraeger/dda/) is required. Please download the most recent version from the file server.
+## Package Layout
+
+Implementation modules are grouped by responsibility:
+
+```text
+dda_py/
+├── core/             # result types, model encoding, and variant metadata
+├── backends/
+│   ├── native/       # request validation, execution, and output parsing
+│   ├── legacy.py     # compatibility with the original tuple-returning API
+│   └── rust.py       # pure-Rust ddalab backend
+├── workflows/        # array, batch, and BIDS entry points
+├── analysis/         # statistics, CCD calibration, selection, and motifs
+└── visualization/    # optional plotting support
+```
+
+Public symbols remain available from `dda_py`. Historical module paths such as
+`dda_py.api`, `dda_py.runner`, and `dda_py.results` are maintained as
+compatibility aliases.
 
 ## Installation
 
@@ -70,6 +91,71 @@ data = np.random.randn(2, 10000)
 result = run_de(data, sfreq=256.0, delays=(7, 10), wl=200, ws=100)
 print(result.ergodicity.shape)     # (n_windows,)
 ```
+
+### Directed and Synchronization Analyses
+
+```python
+from dda_py import run_cd, run_sy
+
+directed = run_cd(data, sfreq=256.0, delays=(7, 10), wl=200, ws=100)
+print(directed.pair_labels)  # ordered labels such as "ch0->ch1"
+
+synchrony = run_sy(data, sfreq=256.0, delays=(7, 10), wl=200, ws=100)
+print(synchrony.synchronization.shape)  # (n_channels, n_windows)
+```
+
+## Pure-Rust Backend and Advanced CCD Variants
+
+Set `DDALAB_BINARY_PATH` or pass `rust_binary=` to expose every variant
+implemented by `dda-rs`, including `CCD`, `CCDLOG`, `CCDPR2`, `CCDSIG`,
+`CCDSTAB`, `TRCCD`, and `MVCCD`.
+
+```python
+from dda_py import run_rust
+
+result = run_rust(
+    data,
+    sfreq=256.0,
+    variants=["CCDLOG", "CCDPR2"],
+    channels=[0, 1, 2],
+    cd_pairs=[(0, 1)],
+    variant_configs={
+        "CCDLOG": {
+            "conditioning_channels": [2],
+            "conditioning_strategy": "all_selected",
+        }
+    },
+    wl=200,
+    ws=100,
+)
+
+ccdlog = result["CCDLOG"]
+print(ccdlog.q_matrix.shape)
+```
+
+`run_rust_file()` provides the same interface for existing ASCII files. Rust
+channel and pair indices are 0-based; the historical `run_DDA()` interface
+remains 1-based.
+
+## CCD Statistics and Network Motifs
+
+The normalized CCD statistics and null-calibration helpers from `dda-rs` are
+available directly in NumPy:
+
+```python
+from dda_py import CcdStatConfig, CcdStatistic, compute_ccd_statistic
+
+stat = compute_ccd_statistic(
+    y,
+    baseline_design,
+    source_design,
+    CcdStatConfig(statistic=CcdStatistic.PARTIAL_R2),
+)
+print(stat.value, stat.diagnostics)
+```
+
+Use `transform_cd_to_network_motifs()` to convert a directed CD matrix into
+normalized adjacency matrices at 25%, 50%, and 75% of the analyzed interval.
 
 ## Plotting
 

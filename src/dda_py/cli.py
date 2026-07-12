@@ -11,8 +11,8 @@ import argparse
 import json
 import sys
 
-from .runner import DDARequest, DDARunner, Defaults
-from .variants import DEFAULT_DELAYS
+from .backends.native import DDARequest, DDARunner, Defaults
+from .core.variants import DEFAULT_DELAYS
 
 
 def main() -> None:
