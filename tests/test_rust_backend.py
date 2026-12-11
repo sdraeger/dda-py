@@ -9,9 +9,52 @@ from dda_py import (
     RUST_VARIANT_IDS,
     RustBackendError,
     normalize_rust_variant,
+    run_rust,
     run_rust_file,
 )
 from dda_py.rust_backend import find_rust_binary
+
+
+def _document_payload(file_path):
+    return {
+        "schema": "ddalab.result/2",
+        "id": "doc-id",
+        "file_name": Path(file_path).name,
+        "created_at_iso": "2026-12-11T00:00:00Z",
+        "diagnostics": [],
+        "window_centers_seconds": [0.5, 1.0],
+        "variants": [
+            {
+                "id": "ST",
+                "label": "Single Timeseries (ST)",
+                "row_labels": ["Fp1", "Fp2"],
+                "matrix": [[0.1, None], [0.3, 0.4]],
+                "min_value": 0.1,
+                "max_value": 0.4,
+                "row_mean_absolute": [0.1, 0.35],
+                "row_peak_absolute": [0.1, 0.4],
+                "coefficient_matrices": [
+                    [[0.1, 0.2], [0.3, 0.4]],
+                    [[0.5, 0.6], [0.7, 0.8]],
+                ],
+                "fit_error_matrix": [[0.01, 0.02], [0.03, 0.04]],
+            }
+        ],
+        "reproduction": {
+            "selected_channel_names": ["Fp1", "Fp2"],
+            "window_length_samples": 64,
+            "window_step_samples": 32,
+            "delays": [1, 2],
+            "request": {
+                "file_path": str(file_path),
+                "window_parameters": {
+                    "window_length": 64,
+                    "window_step": 32,
+                },
+                "delay_parameters": {"delays": [1, 2]},
+            },
+        },
+    }
 
 
 def _payload(file_path):
@@ -109,6 +152,84 @@ def test_run_rust_file_reports_backend_errors(monkeypatch, tmp_path):
     )
     with pytest.raises(RustBackendError, match="numerical failure"):
         run_rust_file(data, channels=[0], rust_binary=binary)
+
+
+def test_run_rust_file_parses_ddalab_result_v2_and_preprocessing_flags(
+    monkeypatch, tmp_path
+):
+    binary = tmp_path / "ddalab"
+    binary.touch()
+    data = tmp_path / "recording.edf"
+    data.write_bytes(b"")
+    electrodes = tmp_path / "electrodes.tsv"
+    electrodes.write_text("name\tx\ty\tz\n")
+
+    def fake_run(command, **kwargs):
+        assert command[command.index("--highpass") + 1] == "0.5"
+        assert command[command.index("--lowpass") + 1] == "45.0"
+        assert command[command.index("--notch") + 1] == "60.0"
+        assert command[command.index("--reference") + 1] == "bipolar"
+        assert command[command.index("--electrodes") + 1] == str(electrodes)
+        assert command[command.index("--device") + 1] == "cpu"
+        return subprocess.CompletedProcess(
+            command, 0, stdout=json.dumps(_document_payload(data)), stderr=""
+        )
+
+    monkeypatch.setattr("dda_py.rust_backend.subprocess.run", fake_run)
+    result = run_rust_file(
+        data,
+        channels=[0, 1],
+        variants=["ST"],
+        delays=[1, 2],
+        wl=64,
+        ws=32,
+        highpass=0.5,
+        lowpass=45.0,
+        notch=60.0,
+        reference="bipolar",
+        electrodes=electrodes,
+        device="cpu",
+        rust_binary=binary,
+    )
+
+    assert result.id == "doc-id"
+    assert result.file_path == str(data)
+    assert result.channels == ["Fp1", "Fp2"]
+    assert result.variant_ids == ["ST"]
+    assert result.created_at == "2026-12-11T00:00:00Z"
+    assert result.window_params.WL == 64
+    assert result.window_params.WS == 32
+    assert result.delay_params.delays == [1, 2]
+    np.testing.assert_allclose(result.window_centers, [0.5, 1.0])
+    st = result["ST"]
+    assert st.channel_labels == ["Fp1", "Fp2"]
+    assert np.isnan(st.q_matrix[0, 1])
+    assert st.q_matrix[1, 1] == pytest.approx(0.4)
+    assert st.coefficients.shape == (2, 2, 2)
+    assert st.error_values.shape == (2, 2)
+
+
+@pytest.mark.integration
+def test_run_rust_array_with_local_engine():
+    binary = find_rust_binary()
+    if binary is None:
+        pytest.skip("ddalab executable not available")
+
+    time = np.arange(256, dtype=float)
+    data = np.vstack((np.sin(time * 0.05), np.cos(time * 0.07)))
+    result = run_rust(
+        data,
+        sfreq=100.0,
+        variants=["ST", "CT"],
+        delays=[1, 2],
+        wl=64,
+        ws=32,
+        rust_binary=binary,
+    )
+    assert result.variant_ids == ["ST", "CT"]
+    assert result["ST"].q_matrix.shape[0] == 2
+    assert result["ST"].coefficients is not None
+    assert result["CT"].q_matrix.shape[0] == 1
 
 
 @pytest.mark.integration

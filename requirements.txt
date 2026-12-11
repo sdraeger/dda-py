@@ -1,1 +1,2 @@
-numpy>=2.2.4
+numpy>=1.22
+ddalab>=2.11.1

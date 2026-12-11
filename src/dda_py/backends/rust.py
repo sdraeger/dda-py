@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from itertools import combinations, permutations
@@ -93,12 +94,18 @@ class _RunOptions:
     model_dimension: int
     polynomial_order: int
     num_tau: int
+    highpass: Optional[float] = None
+    lowpass: Optional[float] = None
+    notch: Optional[float] = None
+    reference: Optional[str] = None
+    electrodes: Optional[Path] = None
+    device: Optional[str] = None
 
 
 def find_rust_binary(
     explicit_path: Optional[Union[str, os.PathLike]] = None,
 ) -> Optional[str]:
-    """Locate ``ddalab`` from explicit, configured, sibling, or PATH locations."""
+    """Locate ``ddalab`` from explicit, configured, sibling, PATH, or Python env locations."""
     if explicit_path is not None:
         path = Path(explicit_path).expanduser()
         return str(path) if path.is_file() else None
@@ -109,15 +116,22 @@ def find_rust_binary(
         if path.is_file():
             return str(path)
 
+    binary_name = "ddalab.exe" if os.name == "nt" else "ddalab"
     packages_dir = Path(__file__).resolve().parents[3].parent
-    for profile in ("release", "debug"):
-        candidate = packages_dir / "dda-rs" / "target" / profile / "ddalab"
-        if candidate.is_file():
-            return str(candidate)
+    for base in (packages_dir / "dda-rs" / "target", packages_dir.parent / "target"):
+        for profile in ("release", "debug"):
+            candidate = base / profile / binary_name
+            if candidate.is_file():
+                return str(candidate)
 
     installed = shutil.which("ddalab")
     if installed:
         return installed
+
+    exe_dir = Path(sys.executable).resolve().parent
+    for candidate in (exe_dir / binary_name, exe_dir / "Scripts" / binary_name):
+        if candidate.is_file():
+            return str(candidate)
     return None
 
 
@@ -201,9 +215,15 @@ def run_rust_file(
     model_dimension: int = 4,
     polynomial_order: int = 4,
     num_tau: int = 2,
+    highpass: Optional[float] = None,
+    lowpass: Optional[float] = None,
+    notch: Optional[float] = None,
+    reference: Optional[str] = None,
+    electrodes: Optional[Union[str, os.PathLike]] = None,
+    device: Optional[str] = None,
     rust_binary: Optional[Union[str, os.PathLike]] = None,
 ) -> RustDDAResult:
-    """Run any dda-rs variant on an ASCII-compatible file.
+    """Run any dda-rs variant on an EDF, BDF, BrainVision, EEGLAB, FIFF, NWB, CSV, or ASCII file.
 
     Channel and pair indices are 0-based, matching ``dda-rs``.
     """
@@ -245,6 +265,12 @@ def run_rust_file(
                 model_dimension=model_dimension,
                 polynomial_order=polynomial_order,
                 num_tau=num_tau,
+                highpass=highpass,
+                lowpass=lowpass,
+                notch=notch,
+                reference=reference,
+                electrodes=Path(electrodes).expanduser() if electrodes is not None else None,
+                device=device,
             )
         )
         completed = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -299,6 +325,12 @@ def _build_command(options: _RunOptions) -> list[str]:
     _append_pairs(command, "--cd-pairs", options.cd_pairs)
     _append_option(command, "--variant-configs", options.config_path)
     _append_option(command, "--sr", options.sampling_rate)
+    _append_option(command, "--highpass", options.highpass)
+    _append_option(command, "--lowpass", options.lowpass)
+    _append_option(command, "--notch", options.notch)
+    _append_option(command, "--reference", options.reference)
+    _append_option(command, "--electrodes", options.electrodes)
+    _append_option(command, "--device", options.device)
     _append_option(command, "--start", options.start)
     _append_option(command, "--end", options.end)
     _append_option(command, "--start-sample", options.start_sample)
@@ -389,31 +421,80 @@ def _json_compatible(value: Any) -> Any:
 
 def _parse_result(payload: Mapping[str, Any]) -> RustDDAResult:
     try:
-        window = payload["window_parameters"]
-        delays = payload["delay_parameters"]
-        variant_payloads = payload.get("variant_results") or []
-        variants = [_parse_variant_result(item) for item in variant_payloads]
-        return RustDDAResult(
-            id=str(payload["id"]),
-            file_path=str(payload["file_path"]),
-            channels=[str(channel) for channel in payload.get("channels", [])],
-            q_matrix=_matrix(payload.get("q_matrix", [])),
-            variant_results=variants,
-            raw_output=payload.get("raw_output"),
-            window_params=WindowParameters(
-                WL=window.get("window_length"),
-                WS=window.get("window_step"),
-                ct_window_length=window.get("ct_window_length"),
-                ct_window_step=window.get("ct_window_step"),
-            ),
-            delay_params=DelayParameters(
-                delays=[int(delay) for delay in delays.get("delays", [])]
-            ),
-            created_at=str(payload["created_at"]),
-            error_values=_optional_vector(payload.get("error_values")),
-        )
+        if "variants" in payload and "variant_results" not in payload:
+            return _parse_document_result(payload)
+        return _parse_legacy_result(payload)
     except (KeyError, TypeError, ValueError) as exc:
         raise RustBackendError(f"Invalid ddalab result payload: {exc}") from exc
+
+
+def _parse_document_result(payload: Mapping[str, Any]) -> RustDDAResult:
+    reproduction = payload.get("reproduction") or {}
+    request = reproduction.get("request") or {}
+    window = request.get("window_parameters") or {}
+    delays_req = request.get("delay_parameters") or {}
+    variant_payloads = payload.get("variants") or []
+    variants = [_parse_document_variant_result(item) for item in variant_payloads]
+    primary = variants[0] if variants else None
+    delays = reproduction.get("delays")
+    if delays is None:
+        delays = delays_req.get("delays", [])
+    return RustDDAResult(
+        id=str(payload["id"]),
+        file_path=str(request.get("file_path") or payload.get("file_name") or ""),
+        channels=[str(channel) for channel in reproduction.get("selected_channel_names", [])],
+        q_matrix=primary.q_matrix if primary is not None else np.empty((0, 0), dtype=float),
+        variant_results=variants,
+        raw_output=None,
+        window_params=WindowParameters(
+            WL=window.get("window_length", reproduction.get("window_length_samples")),
+            WS=window.get("window_step", reproduction.get("window_step_samples")),
+            ct_window_length=window.get("ct_window_length"),
+            ct_window_step=window.get("ct_window_step"),
+        ),
+        delay_params=DelayParameters(delays=[int(delay) for delay in delays]),
+        created_at=str(payload.get("created_at_iso") or ""),
+        error_values=primary.error_values if primary is not None else None,
+        window_centers=_optional_vector(payload.get("window_centers_seconds")),
+    )
+
+
+def _parse_document_variant_result(payload: Mapping[str, Any]) -> RustVariantResult:
+    labels = payload.get("row_labels")
+    return RustVariantResult(
+        variant_id=str(payload["id"]),
+        variant_name=str(payload.get("label", payload["id"])),
+        q_matrix=_matrix(payload.get("matrix", [])),
+        channel_labels=[str(label) for label in labels] if labels is not None else None,
+        error_values=_optional_matrix(payload.get("fit_error_matrix")),
+        coefficients=_optional_cube(payload.get("coefficient_matrices")),
+    )
+
+
+def _parse_legacy_result(payload: Mapping[str, Any]) -> RustDDAResult:
+    window = payload["window_parameters"]
+    delays = payload["delay_parameters"]
+    variant_payloads = payload.get("variant_results") or []
+    variants = [_parse_variant_result(item) for item in variant_payloads]
+    return RustDDAResult(
+        id=str(payload["id"]),
+        file_path=str(payload["file_path"]),
+        channels=[str(channel) for channel in payload.get("channels", [])],
+        q_matrix=_matrix(payload.get("q_matrix", [])),
+        variant_results=variants,
+        raw_output=payload.get("raw_output"),
+        window_params=WindowParameters(
+            WL=window.get("window_length"),
+            WS=window.get("window_step"),
+            ct_window_length=window.get("ct_window_length"),
+            ct_window_step=window.get("ct_window_step"),
+        ),
+        delay_params=DelayParameters(
+            delays=[int(delay) for delay in delays.get("delays", [])]
+        ),
+        created_at=str(payload["created_at"]),
+        error_values=_optional_vector(payload.get("error_values")),
+    )
 
 
 def _parse_variant_result(payload: Mapping[str, Any]) -> RustVariantResult:
@@ -434,6 +515,21 @@ def _matrix(value: Any) -> np.ndarray:
     if matrix.ndim != 2:
         raise ValueError("q_matrix must be two-dimensional")
     return matrix
+
+
+def _optional_matrix(value: Any) -> Optional[np.ndarray]:
+    return None if value is None else _matrix(value)
+
+
+def _optional_cube(value: Any) -> Optional[np.ndarray]:
+    if value is None:
+        return None
+    cube = np.asarray(value, dtype=float)
+    if cube.size == 0:
+        return np.empty((0, 0, 0), dtype=float)
+    if cube.ndim != 3:
+        raise ValueError("coefficient_matrices must be three-dimensional")
+    return cube
 
 
 def _optional_vector(value: Any) -> Optional[np.ndarray]:

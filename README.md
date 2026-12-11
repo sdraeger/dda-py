@@ -2,10 +2,15 @@
 
 [![PyPI](https://img.shields.io/pypi/v/dda-py.svg)](https://pypi.org/project/dda-py/)
 
-Python bindings for DDA (Delay Differential Analysis). The package supports
-the historical `run_DDA_AsciiEdf` binary and the pure-Rust `ddalab` engine.
-Provide the executable used by the API you call; neither backend is bundled in
-the Python wheel.
+Python bindings for DDA (Delay Differential Analysis), backed by the
+[`ddalab`](https://pypi.org/project/ddalab/) Rust engine (`ddalab>=2.11.1`).
+Installing `dda-py` pulls `ddalab` automatically so `run_st`, `run_ct`,
+`run_cd`, `run_de`, `run_sy`, and `run_rust` work without a separate binary;
+passing `binary_path=` still runs the historical `run_DDA_AsciiEdf` binary.
+
+For direct PyO3 bindings (`ddalab.run`, `ddalab.read`, `ddalab.classify`,
+`ddalab.quality`, `ddalab.delay_landscape`) and the `ddalab` CLI, see
+[DDALAB](https://github.com/sdraeger/DDALAB) (`pip install ddalab`).
 
 ## Package Layout
 
@@ -106,9 +111,12 @@ print(synchrony.synchronization.shape)  # (n_channels, n_windows)
 
 ## Pure-Rust Backend and Advanced CCD Variants
 
-Set `DDALAB_BINARY_PATH` or pass `rust_binary=` to expose every variant
-implemented by `dda-rs`, including `CCD`, `CCDLOG`, `CCDPR2`, `CCDSIG`,
-`CCDSTAB`, `TRCCD`, and `MVCCD`.
+`ddalab>=2.11.1` is installed automatically with `dda-py` and exposes every
+variant implemented by `dda-rs`, including `CCD`, `CCDLOG`, `CCDPR2`, `CCDSIG`,
+`CCDSTAB`, `TRCCD`, and `MVCCD`. Set `DDALAB_BINARY_PATH` or pass
+`rust_binary=` to override the `ddalab` executable. Optional `highpass`,
+`lowpass`, `notch`, `reference`, `electrodes`, and `device` keyword arguments
+forward directly to `ddalab run`.
 
 ```python
 from dda_py import run_rust
@@ -133,9 +141,9 @@ ccdlog = result["CCDLOG"]
 print(ccdlog.q_matrix.shape)
 ```
 
-`run_rust_file()` provides the same interface for existing ASCII files. Rust
-channel and pair indices are 0-based; the historical `run_DDA()` interface
-remains 1-based.
+`run_rust_file()` provides the same interface for EDF, BDF, BrainVision,
+EEGLAB, FIFF, NWB, CSV, or ASCII files. Rust channel and pair indices are
+0-based; the historical `run_DDA()` interface remains 1-based.
 
 ## CCD Statistics and Network Motifs
 

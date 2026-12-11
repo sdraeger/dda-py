@@ -33,7 +33,7 @@ import numpy as np
 
 from ..backends.native import DDARequest, DDARunner, Defaults
 from ..core.results import CDResult, CTResult, DEResult, STResult, SYResult
-from ..core.variants import DEFAULT_DELAYS
+from ..core.variants import DEFAULT_DELAYS, find_binary
 
 
 def _optional_mne():
@@ -250,6 +250,79 @@ def _make_params_dict(
     }
 
 
+def _run_ddalab_variant(
+    *,
+    flavor: str,
+    arr: np.ndarray,
+    sfreq: float,
+    delays: Sequence[int],
+    model_terms: List[int],
+    wl: Optional[int],
+    ws: Optional[int],
+    model_dimension: int,
+    polynomial_order: int,
+    num_tau: int,
+) -> Dict[str, Any]:
+    import ddalab
+
+    n_channels = arr.shape[0]
+    wl_eff = Defaults.WINDOW_LENGTH if wl is None else int(wl)
+    ws_eff = Defaults.WINDOW_STEP if ws is None else int(ws)
+    kwargs: Dict[str, Any] = {
+        "sfreq": float(sfreq),
+        "variants": [flavor],
+        "wl": wl_eff,
+        "ws": ws_eff,
+        "delays": [int(d) for d in delays],
+        "model": [int(m) for m in model_terms],
+        "dm": int(model_dimension),
+        "order": int(polynomial_order),
+        "nr_tau": int(num_tau),
+    }
+    if flavor == "CT":
+        kwargs["ct_pairs"] = list(combinations(range(n_channels), 2))
+    elif flavor == "CD":
+        kwargs["cd_pairs"] = list(permutations(range(n_channels), 2))
+
+    result = ddalab.run(arr, **kwargs)
+    variant = result.variants[flavor]
+    n_entities, n_windows = variant.q.shape
+    lead_in = int(model_dimension) + (max((int(d) for d in delays), default=0))
+    starts = [lead_in + idx * ws_eff for idx in range(n_windows)]
+    ends = [start + wl_eff for start in starts]
+
+    channels_out = []
+    for entity_idx in range(n_entities):
+        timepoints = []
+        for win_idx in range(n_windows):
+            if variant.coefficients is not None:
+                coeffs = [
+                    float(variant.coefficients[c_idx, entity_idx, win_idx])
+                    for c_idx in range(variant.coefficients.shape[0])
+                ]
+                err = (
+                    float(variant.fit_error[entity_idx, win_idx])
+                    if variant.fit_error is not None
+                    else float("nan")
+                )
+            elif flavor == "CD":
+                coeffs = [float(variant.q[entity_idx, win_idx])]
+                err = float("nan")
+            else:
+                coeffs = []
+                err = float(variant.q[entity_idx, win_idx])
+            timepoints.append(
+                {
+                    "window_start": starts[win_idx],
+                    "window_end": ends[win_idx],
+                    "coefficients": coeffs,
+                    "error": err,
+                }
+            )
+        channels_out.append({"channel_index": entity_idx, "timepoints": timepoints})
+    return {"channels": channels_out}
+
+
 def _run_raw_variant(
     *,
     flavor: str,
@@ -270,25 +343,39 @@ def _run_raw_variant(
     model_terms = list(Defaults.MODEL_PARAMS) if model is None else list(model)
     arr, sfreq_actual, ch_labels = _extract_data(data, sfreq, channels)
 
-    temp_path = _write_temp_ascii(arr)
-    try:
-        request = DDARequest(
-            file_path=temp_path,
-            channels=list(range(arr.shape[0])),
-            variants=[flavor],
-            window_length=wl,
-            window_step=ws,
-            delays=list(delays),
-            model_params=model_terms,
-            ct_window_length=ct_wl,
-            ct_window_step=ct_ws,
+    if binary_path is None and find_binary() is None:
+        raw_result = _run_ddalab_variant(
+            flavor=flavor,
+            arr=arr,
+            sfreq=sfreq_actual,
+            delays=delays,
+            model_terms=model_terms,
+            wl=wl,
+            ws=ws,
             model_dimension=model_dimension,
             polynomial_order=polynomial_order,
             num_tau=num_tau,
         )
-        raw_result = DDARunner(binary_path=binary_path).run(request)[flavor]
-    finally:
-        os.unlink(temp_path)
+    else:
+        temp_path = _write_temp_ascii(arr)
+        try:
+            request = DDARequest(
+                file_path=temp_path,
+                channels=list(range(arr.shape[0])),
+                variants=[flavor],
+                window_length=wl,
+                window_step=ws,
+                delays=list(delays),
+                model_params=model_terms,
+                ct_window_length=ct_wl,
+                ct_window_step=ct_ws,
+                model_dimension=model_dimension,
+                polynomial_order=polynomial_order,
+                num_tau=num_tau,
+            )
+            raw_result = DDARunner(binary_path=binary_path).run(request)[flavor]
+        finally:
+            os.unlink(temp_path)
 
     params = _make_params_dict(
         sfreq_actual,

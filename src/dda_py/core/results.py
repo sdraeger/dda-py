@@ -287,6 +287,7 @@ class RustVariantResult:
     q_matrix: np.ndarray
     channel_labels: Optional[List[str]] = None
     error_values: Optional[np.ndarray] = None
+    coefficients: Optional[np.ndarray] = None
 
     @property
     def n_rows(self) -> int:
@@ -311,6 +312,7 @@ class RustDDAResult:
     created_at: str
     raw_output: Optional[str] = None
     error_values: Optional[np.ndarray] = None
+    window_centers: Optional[np.ndarray] = None
 
     @property
     def variant_ids(self) -> List[str]:

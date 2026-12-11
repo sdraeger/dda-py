@@ -9,9 +9,9 @@ import os
 import numpy as np
 import pytest
 
-from dda_py import run_ct, run_de, run_st
+from dda_py import run_cd, run_ct, run_de, run_st, run_sy
 from dda_py.api import _extract_data, _write_temp_ascii
-from dda_py.results import CTResult, DEResult, STResult
+from dda_py.results import CDResult, CTResult, DEResult, STResult, SYResult
 from dda_py.variants import find_binary
 
 
@@ -74,6 +74,40 @@ class TestWriteTempAscii:
             assert "dda_input_" in path
         finally:
             os.unlink(path)
+
+
+class TestDdalabFallback:
+    """High-level runners execute via the installed ddalab engine without run_DDA_AsciiEdf."""
+
+    def test_variants_run_via_ddalab(self, monkeypatch):
+        monkeypatch.setattr("dda_py.workflows.api.find_binary", lambda: None)
+        rng = np.random.default_rng(0)
+        data = rng.standard_normal((3, 600))
+
+        st = run_st(data, sfreq=256.0, delays=(7, 10), wl=200, ws=100)
+        assert isinstance(st, STResult)
+        assert st.n_channels == 3
+        assert st.n_windows > 0
+        assert st.coefficients.shape == (3, st.n_windows, 3)
+        assert st.errors.shape == (3, st.n_windows)
+
+        ct = run_ct(data, sfreq=256.0, delays=(7, 10), wl=200, ws=100)
+        assert isinstance(ct, CTResult)
+        assert ct.n_pairs == 3
+        assert ct.coefficients.shape == (3, ct.n_windows, 3)
+
+        cd = run_cd(data, sfreq=256.0, delays=(7, 10), wl=200, ws=100)
+        assert isinstance(cd, CDResult)
+        assert cd.n_pairs == 6
+        assert cd.coefficients.shape == (6, cd.n_windows, 1)
+
+        de = run_de(data, sfreq=256.0, delays=(7, 10), wl=200, ws=100)
+        assert isinstance(de, DEResult)
+        assert de.ergodicity.shape == (de.n_windows,)
+
+        sy = run_sy(data, sfreq=256.0, delays=(7, 10), wl=200, ws=100)
+        assert isinstance(sy, SYResult)
+        assert sy.synchronization.shape[1] == sy.n_windows
 
 
 @pytest.mark.integration
